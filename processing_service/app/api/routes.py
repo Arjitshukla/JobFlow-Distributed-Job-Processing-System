@@ -26,6 +26,7 @@ router = APIRouter()
 async def create_job(
     payload: JobCreateRequest,
     db: AsyncSession = Depends(get_db),
+    idempotency_key: str = Header(..., alias="Idempotency-Key"),
     correlation_id: str | None = Header(default=None, alias="X-Correlation-ID"),
     request_id: str | None = Header(default=None, alias="X-Request-ID"),
 ):
@@ -37,29 +38,63 @@ async def create_job(
     correlation_id,
     request_id,
 )
+    # Check whether this idempotency key was already used.
+    result = await db.execute(
+        select(Job).where(Job.idempotency_key == idempotency_key)
+    )
+    existing_job = result.scalar_one_or_none()
+
+    if existing_job:
+        # Same key with a different payload is not allowed.
+        if (
+            existing_job.name != payload.name
+            or existing_job.job_type != payload.job_type
+            or existing_job.priority != payload.priority
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Idempotency key already used with a different payload",
+            )
+
+        # Same key and same payload: return the original job.
+        return existing_job
+
 
     job = Job(
         name=payload.name,
         job_type=payload.job_type,
         priority=payload.priority,
         status="CREATED",
+        idempotency_key=idempotency_key
     )
 
     db.add(job)
-    await db.commit()
-    job.status = "QUEUED"
+    # First save the job with CREATED status.
     await db.commit()
     await db.refresh(job)
-    # Connect to Redis and enqueue the background job.
+
+    # Mark the job as QUEUED before sending it to ARQ.
+    # This avoids overwriting PROCESSING if the worker starts immediately.
+    job.status = "QUEUED"
+    await db.commit()
+
     redis = await create_pool(
         RedisSettings.from_dsn(settings.redis_url)
     )
 
     try:
         await redis.enqueue_job("process_job", job.id)
+
+    except Exception:
+        # If enqueueing fails, restore the CREATED status.
+        job.status = "CREATED"
+        await db.commit()
+        raise
+
     finally:
         await redis.aclose()
 
+    await db.refresh(job)
     return job
 
 

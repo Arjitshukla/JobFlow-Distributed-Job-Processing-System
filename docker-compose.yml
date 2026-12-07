@@ -1,31 +1,109 @@
 services:
   postgres:
     image: postgres:16
-    container_name: jobflow_postgres_fresh
     restart: unless-stopped
-
     environment:
       POSTGRES_DB: jobflow_db
       POSTGRES_USER: jobflow_user
       POSTGRES_PASSWORD: jobflow_password
-
     ports:
       - "5433:5432"
-
     volumes:
       - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U jobflow_user -d jobflow_db"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
 
   redis:
     image: redis:7
-    container_name: jobflow_redis
     restart: unless-stopped
-
     ports:
       - "6379:6379"
-
     volumes:
       - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  processing-service:
+    build:
+      context: ./processing_service
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    env_file:
+      - ./processing_service/.env
+    environment:
+      DATABASE_URL: postgresql+asyncpg://jobflow_user:jobflow_password@postgres:5432/jobflow_db
+      REDIS_URL: redis://redis:6379
+    expose:
+      - "8001"
+    volumes:
+      - ./processing_service/app:/app/app
+      - ./processing_service/migrations:/app/migrations
+    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8001", "--reload"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://localhost:8001/health')"
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+
+  worker:
+    build:
+      context: ./processing_service
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    env_file:
+      - ./processing_service/.env
+    environment:
+      DATABASE_URL: postgresql+asyncpg://jobflow_user:jobflow_password@postgres:5432/jobflow_db
+      REDIS_URL: redis://redis:6379
+    command: ["arq", "app.worker.WorkerSettings"]
+    volumes:
+      - ./processing_service/app:/app/app
+      - ./processing_service/migrations:/app/migrations
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  gateway-service:
+    build:
+      context: ./gateway_service
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    env_file:
+      - ./gateway_service/.env
+    environment:
+      PROCESSING_SERVICE_URL: http://processing-service:8001
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./gateway_service/app:/app/app
+    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--reload"]
+    depends_on:
+      processing-service:
+        condition: service_healthy
 
 volumes:
   postgres_data:
+    external: true
+    name: jobflow_postgres_fresh_data
+
   redis_data:
+    external: true
+    name: jobflow_redis_data

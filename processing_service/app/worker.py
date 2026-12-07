@@ -47,3 +47,4 @@ async def process_job(ctx, job_id: int):
 class WorkerSettings:
     functions = [process_job]
     redis_settings = RedisSettings.from_dsn(settings.redis_url)
+    max_tries = 3

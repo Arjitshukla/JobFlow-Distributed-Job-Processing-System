@@ -1,13 +1,19 @@
+
 from fastapi import HTTPException
 
 
-def create_error_response(code: str, message: str) -> dict:
+def create_error_response(
+    code: str,
+    message: str,
+    request_id: str | None = None
+) -> dict:
     """Create a consistent public API error response."""
 
     return {
         "error": {
             "code": code,
-            "message": message
+            "message": message,
+            "request_id": request_id
         }
     }
 

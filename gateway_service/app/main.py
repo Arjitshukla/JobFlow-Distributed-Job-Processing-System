@@ -20,12 +20,14 @@ async def gateway_exception_handler(
     exc: GatewayException
 ):
     """Convert Gateway exceptions into standard JSON responses."""
-
+    # Get the request ID generated or preserved by middleware.
+    request_id = request.state.request_id
     return JSONResponse(
         status_code=exc.status_code,
         content=create_error_response(
             code=exc.error_code,
-            message=exc.error_message
+            message=exc.error_message,
+            request_id=request_id
         )
     )
 

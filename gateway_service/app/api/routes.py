@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, status, Request
+from fastapi import APIRouter, Depends, status, Request, Header
 from app.schemas.job import JobCreateRequest, JobResponse
 from app.dependencies.auth import get_current_user
 from app.services.processing_client import (
@@ -17,13 +17,16 @@ router = APIRouter(prefix="/api/v1/jobs", tags=["Jobs"])
 async def create_job(
     payload: JobCreateRequest,
     request: Request,
-    current_user: dict = Depends(get_current_user)
+    idempotency_key: str = Header(..., alias="Idempotency-Key"),
+    current_user: dict = Depends(get_current_user),
+
 ):
     """Create a job and forward tracking IDs to Processing Service."""
 
     tracking_headers = {
         "X-Correlation-ID": request.state.correlation_id,
-        "X-Request-ID": request.state.request_id
+        "X-Request-ID": request.state.request_id,
+        "Idempotency-Key": idempotency_key
     }
 
     return await create_processing_job(
