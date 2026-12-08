@@ -1,3 +1,6 @@
+
+import logging
+import time
 from fastapi import APIRouter, status, HTTPException, Header, Depends
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -9,10 +12,15 @@ from app.models.job import Job
 from arq import create_pool
 from arq.connections import RedisSettings
 from app.core.config import settings
-import logging
 
-logging.basicConfig(level=logging.INFO)
+# OpenTelemetry imports
+from opentelemetry import trace, propagate
+
+
 logger = logging.getLogger(__name__)
+
+# Get tracer for ARQ operations.
+tracer = trace.get_tracer(__name__)
 
 router = APIRouter()
 
@@ -30,14 +38,10 @@ async def create_job(
     correlation_id: str | None = Header(default=None, alias="X-Correlation-ID"),
     request_id: str | None = Header(default=None, alias="X-Request-ID"),
 ):
-    """Create and persist a job in PostgreSQL."""
+    """Create a job and persist it in PostgreSQL."""
 
-    # Log tracking IDs to trace requests across services.
-    logger.info(
-    "Creating job | correlation_id=%s | request_id=%s",
-    correlation_id,
-    request_id,
-)
+    start_time = time.perf_counter()
+
     # Check whether this idempotency key was already used.
     result = await db.execute(
         select(Job).where(Job.idempotency_key == idempotency_key)
@@ -45,20 +49,41 @@ async def create_job(
     existing_job = result.scalar_one_or_none()
 
     if existing_job:
-        # Same key with a different payload is not allowed.
+        # Reject reuse of the same key with a different payload.
         if (
             existing_job.name != payload.name
             or existing_job.job_type != payload.job_type
             or existing_job.priority != payload.priority
         ):
+            logger.warning(
+                "idempotency_conflict",
+                extra={
+                    "event": "idempotency_conflict",
+                    "request_id": request_id,
+                    "correlation_id": correlation_id,
+                    "job_id": existing_job.id,
+                    "status": "CONFLICT",
+                },
+            )
+
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
                 detail="Idempotency key already used with a different payload",
             )
 
-        # Same key and same payload: return the original job.
-        return existing_job
+        # Return the original job for the same key and payload.
+        logger.info(
+            "idempotency_replay",
+            extra={
+                "event": "idempotency_replay",
+                "request_id": request_id,
+                "correlation_id": correlation_id,
+                "job_id": existing_job.id,
+                "status": existing_job.status,
+            },
+        )
 
+        return existing_job
 
     job = Job(
         name=payload.name,
@@ -69,12 +94,12 @@ async def create_job(
     )
 
     db.add(job)
-    # First save the job with CREATED status.
+
+    # Save the job with CREATED status.
     await db.commit()
     await db.refresh(job)
 
     # Mark the job as QUEUED before sending it to ARQ.
-    # This avoids overwriting PROCESSING if the worker starts immediately.
     job.status = "QUEUED"
     await db.commit()
 
@@ -83,18 +108,61 @@ async def create_job(
     )
 
     try:
-        await redis.enqueue_job("process_job", job.id)
+        # Create a span for the ARQ enqueue operation.
+        with tracer.start_as_current_span("arq.enqueue_job") as span:
+
+            span.set_attribute("job.id", job.id)
+
+            # Inject current trace context for the worker.
+            trace_context = {}
+            propagate.inject(trace_context)
+
+            await redis.enqueue_job(
+                "process_job",
+                job.id,
+                request_id,
+                correlation_id,
+                trace_context,
+            )
 
     except Exception:
-        # If enqueueing fails, restore the CREATED status.
+        # Restore CREATED status if enqueueing fails.
         job.status = "CREATED"
         await db.commit()
+
+        logger.exception(
+            "job_enqueue_failed",
+            extra={
+                "event": "job_enqueue_failed",
+                "request_id": request_id,
+                "correlation_id": correlation_id,
+                "job_id": job.id,
+                "status": "CREATED",
+            },
+        )
         raise
 
     finally:
         await redis.aclose()
 
     await db.refresh(job)
+
+    duration_ms = round(
+        (time.perf_counter() - start_time) * 1000, 2
+    )
+
+    logger.info(
+        "job_created",
+        extra={
+            "event": "job_created",
+            "request_id": request_id,
+            "correlation_id": correlation_id,
+            "job_id": job.id,
+            "duration_ms": duration_ms,
+            "status": job.status,
+        },
+    )
+
     return job
 
 
@@ -111,22 +179,38 @@ async def get_job(
 ):
     """Retrieve a job from PostgreSQL."""
 
-    logger.info(
-    "Fetching job | job_id=%s | correlation_id=%s | request_id=%s",
-    job_id,
-    correlation_id,
-    request_id,
-)
-
     result = await db.execute(
         select(Job).where(Job.id == job_id)
     )
+
     job = result.scalar_one_or_none()
 
     if job is None:
+        logger.warning(
+            "job_not_found",
+            extra={
+                "event": "job_not_found",
+                "request_id": request_id,
+                "correlation_id": correlation_id,
+                "job_id": job_id,
+                "status": "NOT_FOUND",
+            },
+        )
+
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Job not found",
         )
+
+    logger.info(
+        "job_retrieved",
+        extra={
+            "event": "job_retrieved",
+            "request_id": request_id,
+            "correlation_id": correlation_id,
+            "job_id": job.id,
+            "status": job.status,
+        },
+    )
 
     return job

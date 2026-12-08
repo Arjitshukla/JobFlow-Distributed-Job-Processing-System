@@ -7,3 +7,7 @@ python-jose==3.5.0
 passlib==1.9.5
 bcrypt==5.1.0
 python-dotenv==1.2.4
+opentelemetry-api
+opentelemetry-sdk
+opentelemetry-instrumentation-fastapi
+opentelemetry-instrumentation-httpx
