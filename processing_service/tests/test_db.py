@@ -51,7 +51,7 @@ async def test_processing_service_creates_db_record(monkeypatch):
 
     mock_create_pool = AsyncMock(return_value=mock_redis)
 
-    monkeypatch.setattr("app.api.routes.create_pool", mock_create_pool)
+    monkeypatch.setattr("app.services.job_service.create_pool", mock_create_pool)
 
     app.dependency_overrides[verify_internal_service] = lambda: True
     app.dependency_overrides[get_db] = override_get_db
