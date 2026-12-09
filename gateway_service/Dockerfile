@@ -11,6 +11,9 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 # Copy Gateway application code.
 COPY app/ ./app/
+# Copy Gateway test files.
+COPY tests/ ./tests/
+
 
 # Expose the Gateway API port.
 EXPOSE 8000

@@ -1,13 +1,12 @@
 from collections.abc import AsyncGenerator
 
 from sqlalchemy.ext.asyncio import (
-    create_async_engine,
-    async_sessionmaker,
     AsyncSession,
+    async_sessionmaker,
+    create_async_engine,
 )
 
 from app.core.config import settings
-
 
 # Create an asynchronous PostgreSQL engine.
 engine = create_async_engine(

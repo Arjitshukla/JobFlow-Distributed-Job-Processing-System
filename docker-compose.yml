@@ -35,15 +35,15 @@ services:
       dockerfile: Dockerfile
     restart: unless-stopped
     env_file:
-      - ./processing_service/.env
+      - ./processing_service/.env.${ENVIRONMENT:-local}
     environment:
-      DATABASE_URL: postgresql+asyncpg://jobflow_user:jobflow_password@postgres:5432/jobflow_db
-      REDIS_URL: redis://redis:6379
+      ENVIRONMENT: ${ENVIRONMENT:-local}
     expose:
       - "8001"
     volumes:
       - ./processing_service/app:/app/app
       - ./processing_service/migrations:/app/migrations
+      - ./processing_service/tests:/app/tests
     command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8001", "--reload"]
     depends_on:
       postgres:
@@ -67,10 +67,9 @@ services:
       dockerfile: Dockerfile
     restart: unless-stopped
     env_file:
-      - ./processing_service/.env
+      - ./processing_service/.env.${ENVIRONMENT:-local}
     environment:
-      DATABASE_URL: postgresql+asyncpg://jobflow_user:jobflow_password@postgres:5432/jobflow_db
-      REDIS_URL: redis://redis:6379
+      ENVIRONMENT: ${ENVIRONMENT:-local}
     command: ["arq", "app.worker.WorkerSettings"]
     volumes:
       - ./processing_service/app:/app/app
@@ -87,13 +86,14 @@ services:
       dockerfile: Dockerfile
     restart: unless-stopped
     env_file:
-      - ./gateway_service/.env
+      - ./gateway_service/.env.${ENVIRONMENT:-local}
     environment:
-      PROCESSING_SERVICE_URL: http://processing-service:8001
+      ENVIRONMENT: ${ENVIRONMENT:-local}
     ports:
       - "8000:8000"
     volumes:
       - ./gateway_service/app:/app/app
+      - ./gateway_service/tests:/app/tests
     command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--reload"]
     depends_on:
       processing-service:

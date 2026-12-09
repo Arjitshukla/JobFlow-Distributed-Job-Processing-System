@@ -1,4 +1,3 @@
-
 import logging
 import time
 from uuid import uuid4
@@ -16,12 +15,8 @@ class RequestTrackingMiddleware(BaseHTTPMiddleware):
         start_time = time.perf_counter()
 
         # Preserve incoming IDs or generate new unique IDs.
-        correlation_id = (
-            request.headers.get("X-Correlation-ID") or str(uuid4())
-        )
-        request_id = (
-            request.headers.get("X-Request-ID") or str(uuid4())
-        )
+        correlation_id = request.headers.get("X-Correlation-ID") or str(uuid4())
+        request_id = request.headers.get("X-Request-ID") or str(uuid4())
 
         request.state.correlation_id = correlation_id
         request.state.request_id = request_id
@@ -39,9 +34,7 @@ class RequestTrackingMiddleware(BaseHTTPMiddleware):
             return response
 
         finally:
-            duration_ms = round(
-                (time.perf_counter() - start_time) * 1000, 2
-            )
+            duration_ms = round((time.perf_counter() - start_time) * 1000, 2)
 
             logger.info(
                 "request_completed",

@@ -29,3 +29,12 @@ arq app.worker.WorkerSettings
 ###  Swagger
 
 http://127.0.0.1:8000/docs
+
+Ab Task 15 – Integration Testing ke saare tests ek baar run karo:
+
+``` bash
+docker compose exec processing-service python -m pytest tests/ -v
+```
+``` bash
+docker compose exec gateway-service python -m pytest tests/ -v
+```

@@ -1,21 +1,20 @@
-
 import logging
 import time
-from fastapi import APIRouter, status, HTTPException, Header, Depends
+
+from arq import create_pool
+from arq.connections import RedisSettings
+from fastapi import APIRouter, Depends, Header, HTTPException, status
+
+# OpenTelemetry imports
+from opentelemetry import propagate, trace
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.schemas.job import JobCreateRequest, JobResponse
-from app.dependencies.auth import verify_internal_service
-from app.db.database import get_db
-from app.models.job import Job
-from arq import create_pool
-from arq.connections import RedisSettings
 from app.core.config import settings
-
-# OpenTelemetry imports
-from opentelemetry import trace, propagate
-
+from app.db.database import get_db
+from app.dependencies.auth import verify_internal_service
+from app.models.job import Job
+from app.schemas.job import JobCreateRequest, JobResponse
 
 logger = logging.getLogger(__name__)
 
@@ -29,7 +28,7 @@ router = APIRouter()
     "/internal/v1/jobs",
     response_model=JobResponse,
     status_code=status.HTTP_201_CREATED,
-    dependencies=[Depends(verify_internal_service)]
+    dependencies=[Depends(verify_internal_service)],
 )
 async def create_job(
     payload: JobCreateRequest,
@@ -43,9 +42,7 @@ async def create_job(
     start_time = time.perf_counter()
 
     # Check whether this idempotency key was already used.
-    result = await db.execute(
-        select(Job).where(Job.idempotency_key == idempotency_key)
-    )
+    result = await db.execute(select(Job).where(Job.idempotency_key == idempotency_key))
     existing_job = result.scalar_one_or_none()
 
     if existing_job:
@@ -90,7 +87,7 @@ async def create_job(
         job_type=payload.job_type,
         priority=payload.priority,
         status="CREATED",
-        idempotency_key=idempotency_key
+        idempotency_key=idempotency_key,
     )
 
     db.add(job)
@@ -103,14 +100,11 @@ async def create_job(
     job.status = "QUEUED"
     await db.commit()
 
-    redis = await create_pool(
-        RedisSettings.from_dsn(settings.redis_url)
-    )
+    redis = await create_pool(RedisSettings.from_dsn(settings.redis_url))
 
     try:
         # Create a span for the ARQ enqueue operation.
         with tracer.start_as_current_span("arq.enqueue_job") as span:
-
             span.set_attribute("job.id", job.id)
 
             # Inject current trace context for the worker.
@@ -147,9 +141,7 @@ async def create_job(
 
     await db.refresh(job)
 
-    duration_ms = round(
-        (time.perf_counter() - start_time) * 1000, 2
-    )
+    duration_ms = round((time.perf_counter() - start_time) * 1000, 2)
 
     logger.info(
         "job_created",
@@ -169,7 +161,7 @@ async def create_job(
 @router.get(
     "/internal/v1/jobs/{job_id}",
     response_model=JobResponse,
-    dependencies=[Depends(verify_internal_service)]
+    dependencies=[Depends(verify_internal_service)],
 )
 async def get_job(
     job_id: int,
@@ -179,9 +171,7 @@ async def get_job(
 ):
     """Retrieve a job from PostgreSQL."""
 
-    result = await db.execute(
-        select(Job).where(Job.id == job_id)
-    )
+    result = await db.execute(select(Job).where(Job.id == job_id))
 
     job = result.scalar_one_or_none()
 

@@ -1,16 +1,12 @@
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
-from jose import jwt, JWTError
+from jose import jwt
 from passlib.context import CryptContext
 
 from app.core.config import settings
 
-
 # Configure bcrypt for secure password hashing.
-password_context = CryptContext(
-    schemes=["bcrypt"],
-    deprecated="auto"
-)
+password_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
 
 
 def hash_password(password: str) -> str:
@@ -19,33 +15,21 @@ def hash_password(password: str) -> str:
     return password_context.hash(password)
 
 
-def verify_password(
-    plain_password: str,
-    hashed_password: str
-) -> bool:
+def verify_password(plain_password: str, hashed_password: str) -> bool:
     """Verify the entered password against its stored hash."""
 
-    return password_context.verify(
-        plain_password,
-        hashed_password
-    )
+    return password_context.verify(plain_password, hashed_password)
 
 
 def create_access_token(username: str, role: str = "user") -> str:
     """Generate a signed JWT access token."""
 
-    expire = datetime.now(timezone.utc) + timedelta(minutes=30)
+    expire = datetime.now(UTC) + timedelta(minutes=30)
 
-    payload = {
-        "sub": username,
-        "role": role,
-        "exp": expire
-    }
+    payload = {"sub": username, "role": role, "exp": expire}
 
     return jwt.encode(
-        payload,
-        settings.jwt_secret_key,
-        algorithm=settings.jwt_algorithm
+        payload, settings.jwt_secret_key, algorithm=settings.jwt_algorithm
     )
 
 
@@ -53,9 +37,7 @@ def decode_access_token(token: str) -> dict:
     """Verify JWT signature and expiration."""
 
     payload = jwt.decode(
-        token,
-        settings.jwt_secret_key,
-        algorithms=[settings.jwt_algorithm]
+        token, settings.jwt_secret_key, algorithms=[settings.jwt_algorithm]
     )
 
     return payload

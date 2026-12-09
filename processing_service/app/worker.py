@@ -1,8 +1,11 @@
 import asyncio
 import logging
 import time
+from typing import ClassVar
+
 from arq.connections import RedisSettings
-from opentelemetry import trace, propagate
+from opentelemetry import propagate, trace
+
 from app.core.config import settings
 from app.core.logging_config import configure_logging
 from app.core.tracing import configure_tracing
@@ -36,7 +39,6 @@ async def process_job(
         "arq.worker.process_job",
         context=parent_context,
     ) as span:
-
         span.set_attribute("job.id", job_id)
 
         start_time = time.perf_counter()
@@ -78,9 +80,7 @@ async def process_job(
                 job.status = "COMPLETED"
                 await db.commit()
 
-                duration_ms = round(
-                    (time.perf_counter() - start_time) * 1000, 2
-                )
+                duration_ms = round((time.perf_counter() - start_time) * 1000, 2)
 
                 logger.info(
                     "job_completed",
@@ -98,9 +98,7 @@ async def process_job(
                 job.status = "FAILED"
                 await db.commit()
 
-                duration_ms = round(
-                    (time.perf_counter() - start_time) * 1000, 2
-                )
+                duration_ms = round((time.perf_counter() - start_time) * 1000, 2)
 
                 logger.exception(
                     "job_processing_failed",
@@ -117,6 +115,9 @@ async def process_job(
                 raise
 
 
+# class WorkerSettings:
+#     functions = [process_job]
+#     redis_settings = RedisSettings.from_dsn(settings.redis_url)
 class WorkerSettings:
-    functions = [process_job]
+    functions: ClassVar[list] = [process_job]
     redis_settings = RedisSettings.from_dsn(settings.redis_url)
